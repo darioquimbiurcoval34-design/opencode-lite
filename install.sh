@@ -1,33 +1,52 @@
 #!/usr/bin/env bash
-# Compila ocl y lo instala en ~/bin (que ya esta en el PATH de este equipo).
+# Instala el binario ya compilado de ocl en ~/.local/bin
+# (para compilar desde el codigo esta scripts/build-local.sh).
 set -e
 
-cd "$(dirname "$0")"
+REPO="darioquimbiurcoval34-design/opencode-lite"
+URL="https://github.com/$REPO/releases/latest/download/ocl-linux-x86_64"
 
-# El enlazador MSVC no esta instalado en este equipo; se usa el mingw local.
-if [ -d "$HOME/.mingw64/mingw64/bin" ]; then
-  export PATH="$HOME/.mingw64/mingw64/bin:$PATH"
-  TOOLCHAIN="+stable-x86_64-pc-windows-gnu"
-else
-  TOOLCHAIN=""
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+
+if [ "$OS" != "Linux" ] || [ "$ARCH" != "x86_64" ]; then
+  echo "Sistema no soportado: $OS $ARCH" >&2
+  echo "Por ahora solo hay binario para Linux x86_64." >&2
+  echo "En Windows usa install.ps1; en macOS compila desde el codigo:" >&2
+  echo "  git clone https://github.com/$REPO && cd opencode-lite && ./scripts/build-local.sh" >&2
+  exit 1
 fi
 
-echo "Compilando..."
-cargo $TOOLCHAIN build --release
+# curl es lo unico que hace falta; wget se usa si no esta.
+if command -v curl >/dev/null 2>&1; then
+  DESCARGA="curl -fsSL $URL -o"
+elif command -v wget >/dev/null 2>&1; then
+  DESCARGA="wget -qO"
+else
+  echo "Hace falta curl o wget para descargar." >&2
+  exit 1
+fi
 
-DEST="$HOME/bin"
+DEST="$HOME/.local/bin"
 mkdir -p "$DEST"
 
-EXE="target/release/ocl.exe"
-[ -f "$EXE" ] || EXE="target/release/ocl"
+echo "Descargando ocl..."
+$DESCARGA "$DEST/ocl"
+chmod +x "$DEST/ocl"
 
-cp "$EXE" "$DEST/$(basename "$EXE")"
-echo "Instalado en $DEST/$(basename "$EXE")"
+echo "Instalado en $DEST/ocl"
 
-if [ -f "$HOME/.opencode-lite/config.json" ]; then
-  echo "Configuracion existente: $HOME/.opencode-lite/config.json"
-else
-  echo "Aun no hay configuracion. Crea una con:  ocl --init"
-fi
+case ":$PATH:" in
+  *":$DEST:"*)
+    ;;
+  *)
+    echo ""
+    echo "Aun no esta en el PATH. Anadelo con:"
+    echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc && source ~/.bashrc"
+    echo "  (en zsh usa ~/.zshrc)"
+    ;;
+esac
 
+echo ""
 echo "Prueba:  ocl --version"
+echo "Configura una clave una sola vez:  ocl --connect"

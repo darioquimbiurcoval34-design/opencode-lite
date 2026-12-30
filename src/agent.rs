@@ -11,6 +11,43 @@ use crate::ui::Ui;
 use std::path::Path;
 use std::time::Instant;
 
+/// Salida del bucle del agente. La implementan el modo texto (`Ui`) y la TUI.
+pub trait Output {
+    fn stream(&self, text: &str);
+    fn newline(&self);
+    fn tool_start(&self, name: &str, args: &str);
+    fn tool_end(&self, ok: bool, ms: u128);
+    fn warn(&self, msg: &str);
+    #[allow(dead_code)]
+    fn info(&self, msg: &str);
+    #[allow(dead_code)]
+    fn ok(&self, msg: &str);
+}
+
+impl Output for Ui {
+    fn stream(&self, text: &str) {
+        Ui::stream(self, text)
+    }
+    fn newline(&self) {
+        Ui::newline(self)
+    }
+    fn tool_start(&self, name: &str, args: &str) {
+        Ui::tool_start(self, name, args)
+    }
+    fn tool_end(&self, ok: bool, ms: u128) {
+        Ui::tool_end(self, ok, ms)
+    }
+    fn warn(&self, msg: &str) {
+        Ui::warn(self, msg)
+    }
+    fn info(&self, msg: &str) {
+        Ui::info(self, msg)
+    }
+    fn ok(&self, msg: &str) {
+        Ui::ok(self, msg)
+    }
+}
+
 /// Lista legible de herramientas para el prompt de sistema.
 pub fn tools_block() -> String {
     tools::specs()
@@ -58,7 +95,7 @@ pub fn run_turn(
     sess: &mut Session,
     user_text: &str,
     cwd: &Path,
-    ui: &Ui,
+    ui: &dyn Output,
 ) -> Result<(), String> {
     sess.push_part("user", Part::Text { text: user_text.to_string() });
 
@@ -129,10 +166,16 @@ pub fn run_turn(
 }
 
 /// Ejecuta una herramienta y anota su resultado en la sesion.
-fn ejecutar(cfg: &Config, sess: &mut Session, tc: &ToolCall, cwd: &Path, ui: &Ui) {
+fn ejecutar(cfg: &Config, sess: &mut Session, tc: &ToolCall, cwd: &Path, ui: &dyn Output) {
     ui.tool_start(&tc.name, &preview(&tc.arguments));
     let inicio = Instant::now();
-    let out = tools::run(&tc.name, &tc.arguments, cwd);
+    // Confirmacion opcional (OCL_CONFIRM=1 / --confirm) y jaula (OCL_JAIL=1 / --jail).
+    let confirmar = |cmd: &str| -> bool { pedir_confirmacion(cmd) };
+    let op = tools::Opciones {
+        jaula: cfg.jail,
+        confirmar: if cfg.confirm { Some(&confirmar) } else { None },
+    };
+    let out = tools::run(&tc.name, &tc.arguments, cwd, &op);
     let ms = inicio.elapsed().as_millis();
     ui.tool_end(!out.is_error, ms);
 
@@ -165,4 +208,23 @@ fn recortar(texto: &str, max: usize) -> String {
         inicio += 1;
     }
     format!("... (salida recortada)\n{}", &texto[inicio..])
+}
+
+/// Pregunta por teclado si se permite ejecutar un comando de `bash`.
+/// Se usa cuando `OCL_CONFIRM=1` o `--confirm`. Ante cualquier duda (EOF,
+/// error de lectura) se rechaza.
+fn pedir_confirmacion(cmd: &str) -> bool {
+    use std::io::Write;
+    print!("
+  ejecutar en bash?  {}
+  [s/N] ", cmd);
+    let _ = std::io::stdout().flush();
+    let mut buf = String::new();
+    match std::io::stdin().read_line(&mut buf) {
+        Ok(0) | Err(_) => false,
+        Ok(_) => {
+            let r = buf.trim().to_ascii_lowercase();
+            r == "s" || r == "si" || r == "y" || r == "yes"
+        }
+    }
 }

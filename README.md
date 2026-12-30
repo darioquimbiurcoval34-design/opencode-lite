@@ -7,6 +7,35 @@ Nada de `opencode --service server`, nada de bun/node, nada de daemon, nada de T
 gráficos: texto plano en la terminal. Funciona con cualquier terminal, sin códecs ni
 renderizado especial.
 
+## Instalar
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/darioquimbiurcoval34-design/opencode-lite/main/install.ps1 | iex
+```
+
+**Linux / macOS** (terminal):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/darioquimbiurcoval34-design/opencode-lite/main/install.sh | bash
+```
+
+El script detecta el sistema y la arquitectura; hoy el binario publicado es solo para
+Linux x86_64 (en otro sistema avisa y no hace nada). En macOS por ahora se compila
+desde el código: `./scripts/build-local.sh`.
+
+El binario es **autocontenido**: no hace falta instalar ningun runtime (ni node, ni
+bun, ni .NET, ni Python). Es un solo ejecutable de ~5 MB.
+
+Para actualizar no hay que volver a descargarlo a mano:
+
+```bash
+ocl --update
+```
+
+`ocl --update` baja la ultima release de GitHub y reemplaza el binario por ti.
+
 ## Por qué es ligero
 
 | | opencode oficial | ocl |
@@ -162,7 +191,7 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 cp target/release/ocl.exe ~/bin/ocl.exe
 ```
 
-O simplemente: `./install.sh`
+O simplemente: `./scripts/build-local.sh`
 
 ## Estructura
 

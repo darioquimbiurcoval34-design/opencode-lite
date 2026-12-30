@@ -66,6 +66,8 @@ pub struct Overrides {
     pub model: Option<String>,
     pub provider: Option<String>,
     pub base_url: Option<String>,
+    pub confirm: Option<bool>,
+    pub jail: Option<bool>,
     pub api_key: Option<String>,
 }
 
@@ -81,6 +83,10 @@ pub struct Config {
     pub max_steps: u32,
     pub context_chars: usize,
     pub color: bool,
+    /// Pide confirmacion antes de ejecutar comandos `bash`.
+    pub confirm: bool,
+    /// Confina todas las rutas al directorio de trabajo.
+    pub jail: bool,
 }
 
 /// Contenido opcional de `~/.opencode-lite/config.json`.
@@ -95,6 +101,8 @@ struct FileConfig {
     max_steps: Option<u32>,
     context_chars: Option<usize>,
     color: Option<bool>,
+    confirm: Option<bool>,
+    jail: Option<bool>,
 }
 
 /// Lee una variable de entorno, devolviendo `None` si no existe o esta vacia.
@@ -115,6 +123,15 @@ fn env(name: &str) -> Option<String> {
 /// Primer valor no vacio de una lista de variables de entorno.
 fn env_first(names: &[&str]) -> Option<String> {
     names.iter().find_map(|n| env(n))
+}
+
+/// Interpreta un valor booleano de variable de entorno o configuracion.
+fn parse_bool(s: &str) -> Option<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "si" | "sí" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
+    }
 }
 
 /// Interpreta el nombre de un proveedor de forma tolerante.
@@ -268,6 +285,17 @@ impl Config {
         let max_steps = file.max_steps.unwrap_or(25);
         let context_chars = file.context_chars.unwrap_or(120_000);
         let color = file.color.unwrap_or(true);
+        // Seguridad: override/CLI > entorno > config.json > false.
+        let confirm = ov
+            .confirm
+            .or_else(|| env("OCL_CONFIRM").as_deref().and_then(parse_bool))
+            .or(file.confirm)
+            .unwrap_or(false);
+        let jail = ov
+            .jail
+            .or_else(|| env("OCL_JAIL").as_deref().and_then(parse_bool))
+            .or(file.jail)
+            .unwrap_or(false);
 
         // Validacion: sin clave solo se permite contra un host local (Ollama, LM Studio...).
         if api_key.trim().is_empty() && !is_local_host(&base_url) {
@@ -296,6 +324,8 @@ impl Config {
             max_steps,
             context_chars,
             color,
+            confirm,
+            jail,
         })
     }
 
@@ -323,6 +353,8 @@ impl Config {
             max_steps: Some(self.max_steps),
             context_chars: Some(self.context_chars),
             color: Some(self.color),
+            confirm: Some(self.confirm),
+            jail: Some(self.jail),
         };
         let texto = serde_json::to_string_pretty(&archivo)
             .map_err(|e| format!("no se pudo serializar la configuracion: {}", e))?;

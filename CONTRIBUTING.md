@@ -18,7 +18,9 @@ export PATH="$HOME/.mingw64/mingw64/bin:$PATH"
 cargo +stable-x86_64-pc-windows-gnu build --release
 ```
 
-O directamente `./install.sh`, que detecta el mingw y copia el binario a `~/bin`.
+O directamente `./scripts/build-local.sh`, que detecta el mingw y copia el binario a
+`~/bin`. (El `install.sh` de la raiz es otra cosa: el instalador que descarga el
+binario publicado en las releases.)
 
 ## Estructura de `src/`
 

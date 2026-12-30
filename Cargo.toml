@@ -9,6 +9,7 @@ name = "ocl"
 path = "src/main.rs"
 
 [dependencies]
+crossterm = "0.29.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }

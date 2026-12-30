@@ -12,7 +12,7 @@
 
 use crate::types::ToolSpec;
 use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -38,6 +38,14 @@ impl Outcome {
             is_error: true,
         }
     }
+}
+
+/// Opciones de seguridad para ejecutar herramientas.
+pub struct Opciones<'a> {
+    /// Si es true, las rutas NO pueden salir del directorio de trabajo.
+    pub jaula: bool,
+    /// Si es Some, se llama antes de ejecutar `bash`; devuelve true para permitir.
+    pub confirmar: Option<&'a dyn Fn(&str) -> bool>,
 }
 
 /// Limites compartidos.
@@ -283,8 +291,8 @@ fn valor_a_texto(v: &serde_json::Value, nombre: &str) -> Result<String, String> 
 // ---------------------------------------------------------------------------
 
 /// Ejecuta una herramienta. `arguments` es el JSON crudo que envia el modelo.
-/// `cwd` es el directorio de trabajo base.
-pub fn run(name: &str, arguments: &str, cwd: &Path) -> Outcome {
+/// `cwd` es el directorio de trabajo base; `op` reune las opciones de seguridad.
+pub fn run(name: &str, arguments: &str, cwd: &Path, op: &Opciones) -> Outcome {
     // 1) Parsear los argumentos (vacio equivale a objeto vacio).
     let crudo = arguments.trim();
     let valor: serde_json::Value = if crudo.is_empty() {
@@ -310,13 +318,13 @@ pub fn run(name: &str, arguments: &str, cwd: &Path) -> Outcome {
 
     // 2) Despachar a la herramienta correspondiente.
     let resultado = match name {
-        "read" => tool_read(&args, cwd),
-        "write" => tool_write(&args, cwd),
-        "edit" => tool_edit(&args, cwd),
-        "bash" => tool_bash(&args, cwd),
-        "glob" => tool_glob(&args, cwd),
-        "grep" => tool_grep(&args, cwd),
-        "ls" => tool_ls(&args, cwd),
+        "read" => tool_read(&args, cwd, op),
+        "write" => tool_write(&args, cwd, op),
+        "edit" => tool_edit(&args, cwd, op),
+        "bash" => tool_bash(&args, cwd, op),
+        "glob" => tool_glob(&args, cwd, op),
+        "grep" => tool_grep(&args, cwd, op),
+        "ls" => tool_ls(&args, cwd, op),
         "todowrite" => tool_todowrite(&args),
         otro => Err(format!(
             "herramienta desconocida: `{otro}`. Disponibles: read, write, edit, bash, glob, grep, ls, todowrite"
@@ -333,14 +341,66 @@ pub fn run(name: &str, arguments: &str, cwd: &Path) -> Outcome {
 // Utilidades de rutas
 // ---------------------------------------------------------------------------
 
+/// Canonicaliza una ruta aunque el archivo final no exista: canonicaliza el
+/// ancestro existente mas cercano y aplica el resto de componentes de forma
+/// lexica (resolviendo `.` y `..`).
+fn canonicalizar_objetivo(ruta: &Path) -> Option<PathBuf> {
+    if let Ok(p) = std::fs::canonicalize(ruta) {
+        return Some(p);
+    }
+    let componentes: Vec<Component> = ruta.components().collect();
+    let mut i = componentes.len();
+    while i > 0 {
+        let mut prefijo = PathBuf::new();
+        for c in &componentes[..i] {
+            prefijo.push(c.as_os_str());
+        }
+        if let Ok(base) = std::fs::canonicalize(&prefijo) {
+            let mut resultado = base;
+            for c in &componentes[i..] {
+                match c {
+                    Component::Normal(n) => resultado.push(n),
+                    Component::ParentDir => {
+                        if !resultado.pop() {
+                            return None;
+                        }
+                    }
+                    Component::CurDir => {}
+                    _ => return None,
+                }
+            }
+            return Some(resultado);
+        }
+        i -= 1;
+    }
+    None
+}
+
 /// Convierte una ruta relativa en absoluta usando `cwd`.
-fn resolver(cwd: &Path, ruta: &str) -> PathBuf {
+/// Con la jaula activa rechaza cualquier ruta que resuelva fuera de `cwd`.
+fn resolver(cwd: &Path, ruta: &str, op: &Opciones) -> Result<PathBuf, String> {
     let p = Path::new(ruta);
-    if p.is_absolute() {
+    let absoluta = if p.is_absolute() {
         p.to_path_buf()
     } else {
         cwd.join(p)
+    };
+    if !op.jaula {
+        return Ok(absoluta);
     }
+    let cwd_canon = std::fs::canonicalize(cwd)
+        .map_err(|e| format!("no se pudo resolver el directorio de trabajo: {e}"))?;
+    let objetivo = canonicalizar_objetivo(&absoluta).ok_or_else(|| {
+        format!("ruta fuera del directorio de trabajo (modo jaula): {ruta}")
+    })?;
+    if !objetivo.starts_with(&cwd_canon) {
+        return Err(format!(
+            "ruta fuera del directorio de trabajo (modo jaula): {ruta}"
+        ));
+    }
+    // Se devuelve la ruta original (ya validada) para conservar la forma que
+    // espera el resto de utilidades (prefijos relativos, etc.).
+    Ok(absoluta)
 }
 
 /// Prefijo relativo a `cwd` de la base de busqueda (cadena vacia si no aplica).
@@ -518,11 +578,11 @@ fn alternativas_de(patron: &str) -> Vec<String> {
 // 1) read
 // ---------------------------------------------------------------------------
 
-fn tool_read(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_read(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let path = a.texto_req("path")?;
     let offset = a.entero_opt("offset")?.unwrap_or(1).max(1);
     let limit = a.entero_opt("limit")?.unwrap_or(MAX_LINEAS_READ as u64).max(1) as usize;
-    let ruta = resolver(cwd, &path);
+    let ruta = resolver(cwd, &path, op)?;
 
     let meta = std::fs::metadata(&ruta).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => format!("no existe el archivo: {path}"),
@@ -626,10 +686,10 @@ fn tool_read(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
 // 2) write
 // ---------------------------------------------------------------------------
 
-fn tool_write(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_write(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let path = a.texto_req("path")?;
     let content = a.texto_req("content")?;
-    let ruta = resolver(cwd, &path);
+    let ruta = resolver(cwd, &path, op)?;
 
     // Crear directorios padre si faltan.
     if let Some(padre) = ruta.parent() {
@@ -652,12 +712,12 @@ fn tool_write(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
 // 3) edit
 // ---------------------------------------------------------------------------
 
-fn tool_edit(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_edit(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let path = a.texto_req("path")?;
     let old_string = a.texto_req("old_string")?;
     let new_string = a.texto_req("new_string")?;
     let replace_all = a.bool_opt("replace_all")?.unwrap_or(false);
-    let ruta = resolver(cwd, &path);
+    let ruta = resolver(cwd, &path, op)?;
 
     if old_string.is_empty() {
         return Err("`old_string` no puede estar vacio".to_string());
@@ -723,12 +783,21 @@ fn construir_comando(comando: &str) -> Command {
     }
 }
 
-fn tool_bash(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_bash(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let comando = a.texto_req("command")?;
     if comando.trim().is_empty() {
         return Err("`command` esta vacio".to_string());
     }
     let timeout_ms = a.entero_opt("timeout_ms")?.unwrap_or(120_000);
+    // Confirmacion del usuario: se pregunta antes de lanzar nada.
+    if let Some(confirmar) = op.confirmar {
+        if !confirmar(&comando) {
+            return Ok(Outcome {
+                output: "comando rechazado por el usuario".into(),
+                is_error: true,
+            });
+        }
+    }
     let limite = Duration::from_millis(timeout_ms.clamp(50, 3_600_000));
 
     let mut cmd = construir_comando(&comando);
@@ -875,10 +944,10 @@ fn tool_bash(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
 // 5) glob
 // ---------------------------------------------------------------------------
 
-fn tool_glob(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_glob(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let patron = a.texto_req("pattern")?;
     let base_arg = a.texto_opt("path")?;
-    let base = resolver(cwd, base_arg.as_deref().unwrap_or("."));
+    let base = resolver(cwd, base_arg.as_deref().unwrap_or("."), op)?;
 
     if !base.is_dir() {
         return Err(format!(
@@ -931,7 +1000,7 @@ fn tool_glob(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
 // 6) grep
 // ---------------------------------------------------------------------------
 
-fn tool_grep(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_grep(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let patron = a.texto_req("pattern")?;
     if patron.is_empty() {
         return Err("`pattern` no puede estar vacio".to_string());
@@ -939,7 +1008,7 @@ fn tool_grep(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
     let base_arg = a.texto_opt("path")?;
     let include = a.texto_opt("include")?.unwrap_or_default();
     let include_alts = alternativas_de(&include);
-    let base = resolver(cwd, base_arg.as_deref().unwrap_or("."));
+    let base = resolver(cwd, base_arg.as_deref().unwrap_or("."), op)?;
 
     if !base.exists() {
         return Err(format!(
@@ -1028,9 +1097,9 @@ fn tamano_legible(bytes: u64) -> String {
     }
 }
 
-fn tool_ls(a: &Argumentos, cwd: &Path) -> Result<Outcome, String> {
+fn tool_ls(a: &Argumentos, cwd: &Path, op: &Opciones) -> Result<Outcome, String> {
     let base_arg = a.texto_opt("path")?;
-    let base = resolver(cwd, base_arg.as_deref().unwrap_or("."));
+    let base = resolver(cwd, base_arg.as_deref().unwrap_or("."), op)?;
 
     let entradas = std::fs::read_dir(&base).map_err(|e| {
         format!(

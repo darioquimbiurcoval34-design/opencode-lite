@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache de cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Compilar (release)
+        run: cargo build --release
+
+      # El auto-updater busca el binario por nombre exacto: hay que renombrar
+      # antes de publicar, con el SO y la arquitectura en el nombre.
+      - name: Renombrar binario (linux)
+        if: runner.os == 'Linux'
+        run: |
+          cp target/release/ocl ocl-linux-x86_64
+          chmod +x ocl-linux-x86_64
+
+      - name: Renombrar binario (windows)
+        if: runner.os == 'Windows'
+        run: cp target\release\ocl.exe ocl-windows-x86_64.exe
+
+      - name: Publicar en la release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          # Cada job de la matrix sube solo el binario que compilo.
+          files: ocl-*

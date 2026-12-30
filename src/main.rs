@@ -14,12 +14,14 @@ mod prompt;
 mod providers;
 mod session;
 mod tools;
+mod tui;
 mod types;
 mod ui;
+mod update;
 
 use config::{Config, Overrides};
 use session::Session;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use ui::Ui;
 
@@ -37,6 +39,13 @@ struct Args {
     modelos: bool,
     conectar: bool,
     init: bool,
+    tui: bool,
+    actualizar: bool,
+    confirm: bool,
+    jail: bool,
+    // Indican si el flag se paso explicitamente (para distinguir de "no dado").
+    confirm_fijado: bool,
+    jail_fijado: bool,
     ayuda: bool,
     version: bool,
 }
@@ -55,6 +64,12 @@ impl Default for Args {
             modelos: false,
             conectar: false,
             init: false,
+            tui: false,
+            actualizar: false,
+            confirm: false,
+            jail: false,
+            confirm_fijado: false,
+            jail_fijado: false,
             ayuda: false,
             version: false,
         }
@@ -73,7 +88,25 @@ fn parse_args() -> Args {
             "-l" | "--sessions" | "--list" => a.listar = true,
             "--models" => a.modelos = true,
             "--connect" => a.conectar = true,
+            "--tui" => a.tui = true,
+            "--update" => a.actualizar = true,
             "--init" => a.init = true,
+            "--confirm" => {
+                a.confirm = true;
+                a.confirm_fijado = true;
+            }
+            "--no-confirm" => {
+                a.confirm = false;
+                a.confirm_fijado = true;
+            }
+            "--jail" => {
+                a.jail = true;
+                a.jail_fijado = true;
+            }
+            "--no-jail" => {
+                a.jail = false;
+                a.jail_fijado = true;
+            }
             "-m" | "--model" => a.model = it.next(),
             "-p" | "--provider" => a.provider = it.next(),
             "-b" | "--base-url" => a.base_url = it.next(),
@@ -116,15 +149,23 @@ MODELO
                                Ollama, LM Studio...)
   -k, --key <clave>            clave de API (mejor por variable de entorno)
 
+SEGURIDAD
+  --confirm                    pide confirmacion antes de cada comando bash
+  --jail                       confina las rutas al directorio de trabajo
+  --no-confirm, --no-jail      desactivan la opcion correspondiente
+
 SESIONES
   --models                     lista los modelos que ofrece el endpoint
   --connect                    asistente: proveedor, clave y modelo
+  --tui                        interfaz de pantalla completa (o OCL_TUI=1)
+  --update                     descarga e instala la ultima version
   -c, --continue               ultima sesion
   -s, --session <id>           sesion concreta
   -l, --sessions               lista las sesiones guardadas
 
 VARIABLES DE ENTORNO
   OCL_API_KEY, OCL_MODEL, OCL_BASE_URL, OCL_PROVIDER
+  OCL_CONFIRM, OCL_JAIL (1/true/si/yes o 0/false/no)
   OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL
   ANTHROPIC_API_KEY o ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL
   OCL_HOME (carpeta de datos, por defecto ~/.opencode-lite)
@@ -220,6 +261,19 @@ fn main() {
         listar_sesiones();
         return;
     }
+    // Auto-actualizacion desde GitHub (ocl --update).
+    if args.actualizar {
+        let tui2 = Ui::new();
+        match update::actualizar(&tui2) {
+            Ok(msg) => println!("{}", msg),
+            Err(e) => {
+                tui2.error(&e);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     if args.init {
         if let Err(e) = comando_init() {
             eprintln!("error: {}", e);
@@ -232,6 +286,16 @@ fn main() {
         model: args.model.clone(),
         provider: args.provider.clone(),
         base_url: args.base_url.clone(),
+        confirm: if args.confirm_fijado {
+            Some(args.confirm)
+        } else {
+            None
+        },
+        jail: if args.jail_fijado {
+            Some(args.jail)
+        } else {
+            None
+        },
         api_key: args.api_key.clone(),
     };
 
@@ -298,6 +362,21 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+
+    // Interfaz de pantalla completa (opcional): --tui o OCL_TUI=1.
+    // Solo si la salida es una terminal real; si falla, se cae al modo texto.
+    let quiere_tui = args.tui
+        || std::env::var("OCL_TUI")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+    if quiere_tui && std::io::stdout().is_terminal() {
+        match tui::run(&cfg, &mut sess, &cwd) {
+            Ok(()) => return,
+            Err(e) => {
+                tui.warn(&format!("TUI no disponible ({}); sigo en modo texto.", e));
+            }
+        }
     }
 
     tui.banner(&cfg.summary(), &cwd.display().to_string());
