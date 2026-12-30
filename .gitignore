@@ -1,0 +1,27 @@
+# Artefactos de compilacion
+target/
+*.exe
+*.pdb
+
+# Nota: Cargo.lock SI se versiona (es un binario: build reproducible)
+
+# Configuracion local con claves de API (NUNCA subir)
+.env
+.env.*
+config.json
+
+# Datos de sesiones del usuario
+sessions/
+opensessions/
+
+# Logs y basura del sistema
+*.log
+.DS_Store
+Thumbs.db
+
+# Directorio de pruebas local
+/probe/
+
+# Editores
+.idea/
+.vscode/
