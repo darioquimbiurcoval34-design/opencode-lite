@@ -302,8 +302,9 @@ impl Config {
             return Err(format!(
                 "Falta la clave de API para {}.\n  \
                  Opciones:\n    \
-                 1) exporta OCL_API_KEY (o {} segun el proveedor),\n    \
-                 2) o guarda {{\"api_key\": \"...\"}} en {}\n  \
+                 1) ejecuta: ocl --connect   (asistente paso a paso),\n    \
+                 2) exporta OCL_API_KEY (o {} segun el proveedor),\n    \
+                 3) o guarda {{\"api_key\": \"...\"}} en {}\n  \
                  Proveedor: {} | base_url: {}\n  \
                  (Si apuntas a un servidor local como Ollama o LM Studio no necesitas clave.)",
                 provider.as_str(),

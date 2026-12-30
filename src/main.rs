@@ -9,6 +9,7 @@
 mod agent;
 mod config;
 mod connect;
+mod doctor;
 mod llm;
 mod prompt;
 mod providers;
@@ -41,6 +42,7 @@ struct Args {
     init: bool,
     tui: bool,
     actualizar: bool,
+    doctor: bool,
     confirm: bool,
     jail: bool,
     // Indican si el flag se paso explicitamente (para distinguir de "no dado").
@@ -66,6 +68,7 @@ impl Default for Args {
             init: false,
             tui: false,
             actualizar: false,
+            doctor: false,
             confirm: false,
             jail: false,
             confirm_fijado: false,
@@ -87,6 +90,7 @@ fn parse_args() -> Args {
             "-c" | "--continue" => a.continuar = true,
             "-l" | "--sessions" | "--list" => a.listar = true,
             "--models" => a.modelos = true,
+            "--doctor" => a.doctor = true,
             "--connect" => a.conectar = true,
             "--tui" => a.tui = true,
             "--update" => a.actualizar = true,
@@ -107,12 +111,12 @@ fn parse_args() -> Args {
                 a.jail = false;
                 a.jail_fijado = true;
             }
-            "-m" | "--model" => a.model = it.next(),
-            "-p" | "--provider" => a.provider = it.next(),
-            "-b" | "--base-url" => a.base_url = it.next(),
-            "-k" | "--key" => a.api_key = it.next(),
-            "-s" | "--session" => a.sesion = it.next(),
-            "-q" | "--print" => a.one_shot = it.next(),
+            "-m" | "--model" => a.model = Some(valor(&mut it, &arg)),
+            "-p" | "--provider" => a.provider = Some(valor(&mut it, &arg)),
+            "-b" | "--base-url" => a.base_url = Some(valor(&mut it, &arg)),
+            "-k" | "--key" => a.api_key = Some(valor(&mut it, &arg)),
+            "-s" | "--session" => a.sesion = Some(valor(&mut it, &arg)),
+            "-q" | "--print" => a.one_shot = Some(valor(&mut it, &arg)),
             otro if otro.starts_with("--model=") => a.model = Some(otro[8..].to_string()),
             otro if otro.starts_with("--provider=") => a.provider = Some(otro[11..].to_string()),
             otro if otro.starts_with("--base-url=") => a.base_url = Some(otro[11..].to_string()),
@@ -130,6 +134,18 @@ fn parse_args() -> Args {
         a.one_shot = Some(sueltos.join(" "));
     }
     a
+}
+
+/// Lee el valor de un flag; si falta, avisa y sale con codigo 2.
+fn valor(it: &mut impl Iterator<Item = String>, flag: &str) -> String {
+    match it.next() {
+        Some(v) => v,
+        None => {
+            eprintln!("Falta el valor de {}.", flag);
+            eprintln!("Usa: ocl --help");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn ayuda() -> String {
@@ -310,6 +326,13 @@ fn main() {
 
     let mut tui = Ui::new();
     tui.color = cfg.color;
+
+    // Diagnostico del entorno (ocl --doctor).
+    if args.doctor {
+        let cwd_doc = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let codigo = doctor::run(&cfg, &cwd_doc, &tui);
+        std::process::exit(codigo);
+    }
 
     // Asistente para elegir proveedor, clave y modelo.
     if args.conectar {

@@ -3,9 +3,15 @@
 Agente de código para **PCs de bajos recursos**. Un solo `.exe` de ~5 MB, escrito en Rust,
 que habla **directo** con la API del modelo.
 
+[![Release](https://img.shields.io/github/v/release/darioquimbiurcoval34-design/opencode-lite?label=release&color=informational)](https://github.com/darioquimbiurcoval34-design/opencode-lite/releases/latest)
+[![Licencia](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+![Plataformas](https://img.shields.io/badge/plataformas-windows%20%7C%20linux%20x86__64-lightgrey)
+![Tamano](https://img.shields.io/badge/tamano-~5%20MB-lightgrey)
+
 Nada de `opencode --service server`, nada de bun/node, nada de daemon, nada de TUI con
 gráficos: texto plano en la terminal. Funciona con cualquier terminal, sin códecs ni
-renderizado especial.
+renderizado especial. Si aun así quieres pantalla completa, hay una TUI opcional y ligera
+(`--tui`) que solo usa texto y colores ANSI.
 
 ## Instalar
 
@@ -21,9 +27,10 @@ irm https://raw.githubusercontent.com/darioquimbiurcoval34-design/opencode-lite/
 curl -fsSL https://raw.githubusercontent.com/darioquimbiurcoval34-design/opencode-lite/main/install.sh | bash
 ```
 
-El script detecta el sistema y la arquitectura; hoy el binario publicado es solo para
-Linux x86_64 (en otro sistema avisa y no hace nada). En macOS por ahora se compila
-desde el código: `./scripts/build-local.sh`.
+El script detecta el sistema y la arquitectura. Hoy hay binario publicado para
+**Windows x86_64** (`ocl-windows-x86_64.exe`, lo baja `install.ps1`) y **Linux x86_64**;
+en cualquier otro sistema el script avisa y no hace nada. En macOS por ahora hay que
+compilar desde el código: `./scripts/build-local.sh`.
 
 El binario es **autocontenido**: no hace falta instalar ningun runtime (ni node, ni
 bun, ni .NET, ni Python). Es un solo ejecutable de ~5 MB.
@@ -44,7 +51,7 @@ ocl --update
 | Node/bun instalado | obligatorio | **no hace falta** |
 | RAM en reposo | ~200-400 MB (servidor + cliente) | **~10 MB** |
 | Binario | instalador + runtime | **1 exe de 5 MB** |
-| Dependencias | cientos | **3 crates** (serde, serde_json, ureq) |
+| Dependencias | cientos | **4 crates** (serde, serde_json, ureq, crossterm) |
 | Salida | TUI a pantalla completa | texto plano + ANSI opcional |
 
 Funciona igual en una PC de 2 GB: no mantiene el historial en memoria de más, poda el
@@ -61,12 +68,20 @@ ocl --sessions               # lista sesiones guardadas
 ocl --models                 # lista los modelos del endpoint configurado
 ocl --init                   # crea ~/.opencode-lite/config.json
 ocl --connect                # asistente: proveedor + clave + modelo
+ocl --tui                    # interfaz de pantalla completa (o OCL_TUI=1)
+ocl --update                 # descarga e instala la última versión
+ocl --doctor                 # diagnóstico: config, clave, conexión, modelo y herramientas
 ```
 
 Dentro de la conversación: `/help`, `/model <nombre>`, `/connect`, `/new`, `/sessions`,
 `/tools`, `/cwd`, `/save`, `/exit`.
 
-Opciones: `-m/--model`, `-p/--provider openai|anthropic`, `-b/--base-url`, `-k/--key`.
+Opciones: `-m/--model`, `-p/--provider openai|anthropic`, `-b/--base-url`, `-k/--key`,
+`-s/--session <id>`, `-l/--sessions`, `-q/--print <tarea>` (un turno, para scripts),
+`-V/--version`, `-h/--help`.
+
+Seguridad: `--confirm` pide confirmación antes de cada comando `bash`, `--jail` confina
+las rutas al directorio de trabajo, y `--no-confirm` / `--no-jail` los desactivan.
 
 ## Configuración
 
@@ -86,9 +101,10 @@ Prioridad: **CLI > variables de entorno > `~/.opencode-lite/config.json` > defau
 ```
 
 Variables de entorno reconocidas: `OCL_API_KEY`, `OCL_MODEL`, `OCL_BASE_URL`,
-`OCL_PROVIDER`, `OCL_HOME`, `OCL_COLOR`. También las estándar: `OPENAI_API_KEY`,
+`OCL_PROVIDER`, `OCL_HOME`, `OCL_COLOR` (o `NO_COLOR` para quitarlo), `OCL_CONFIRM`,
+`OCL_JAIL`, `OCL_TUI`, `OCL_SHELL`. También las estándar: `OPENAI_API_KEY`,
 `OPENAI_BASE_URL`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`,
-`ANTHROPIC_BASE_URL`.
+`ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`.
 
 El `provider` se detecta solo: si el modelo empieza por `claude` o solo hay claves de
 Anthropic, usa la API de Anthropic; si no, formato OpenAI-compatible.
@@ -121,7 +137,8 @@ hayas escrito a mano: no es un error.
 ## Proveedores soportados
 
 Todos hablan formato OpenAI-compatible salvo Anthropic (que usa su propia API; `ocl`
-lo detecta solo).
+lo detecta solo). El asistente `/connect` ofrece estas 14 y una entrada extra **«Otro»**
+(`custom`) donde se escribe a mano cualquier URL compatible: 15 opciones en total.
 
 | Proveedor | `base_url` | Variable de entorno de la clave |
 |---|---|---|
@@ -139,10 +156,45 @@ lo detecta solo).
 | `tokenharbor` | `https://tokenharbor.ai/v1` | `TOKENHARBOR_API_KEY` |
 | `ollama` | `http://localhost:11434/v1` | *sin clave* |
 | `lmstudio` | `http://localhost:1234/v1` | *sin clave* |
+| `custom` | *(se pide a mano)* | `CUSTOM_API_KEY` |
 
 En el catálogo de modelos del endpoint de **opencode**, los modelos `*-free` y
 `big-pickle` requieren `OPENCODE_API_KEY`; el nivel sin clave tiene un límite por IP
 (útil para probar, pero se agota con facilidad).
+
+## Diagnosticar problemas
+
+Cuando algo no funciona, lo primero es:
+
+```bash
+ocl --doctor
+```
+
+Hace una batería de comprobaciones y **no pide nada por teclado** (sirve con stdin no
+interactivo, desde scripts o CI). Imprime una línea por comprobación, seguida de su
+estado (`ok`, `aviso` o `fallo`), y revisa en este orden:
+
+1. **Versión** del binario (`0.3.0`, ...).
+2. **Configuración**: la ruta de `~/.opencode-lite/config.json` y si existe. Que no exista
+   no es un fallo: se usan las variables de entorno o los valores por defecto.
+3. **Proveedor/modelo/host** activos, tal como los resolvió `ocl`.
+4. **Clave de API**: si falta (y el host no es local) es fallo; si está, solo se muestran
+   los 4 últimos caracteres y la longitud — la clave completa nunca se imprime.
+5. **Conexión**: pide `GET /models` al endpoint configurado.
+6. **Modelo**: comprueba si el configurado aparece en el catálogo. Si no aparece es solo
+   *aviso*, y sugiere hasta tres nombres parecidos (no descarta el que tienes puesto).
+7. **Herramienta `bash`**: ejecuta `echo ocl-ok` y comprueba la salida.
+8. **Escritura en el directorio de trabajo** (crea y borra un archivo temporal).
+9. **Herramienta `read`**: escribe un archivo temporal y lo lee con la herramienta.
+10. **Seguridad**: estado de `--confirm` y `--jail`.
+
+Al final resume cuántas `ok`, `fallos` y `avisos` hubo, y **devuelve código de salida `1`
+si alguna comprobación falló** (`0` si todo está bien; los avisos no cuentan). Eso lo hace
+útil en scripts y en CI:
+
+```bash
+ocl --doctor || echo "instalacion rota"
+```
 
 ## Seguridad y claves
 
@@ -203,6 +255,11 @@ src/
   tools.rs     las 8 herramientas + su JSON Schema
   session.rs   guardar/cargar/podar sesiones
   config.rs    resolución de configuración y proveedor
+  providers.rs catálogo de los 15 proveedores de /connect
+  connect.rs   asistente /connect (proveedor + clave + modelo)
+  tui.rs       TUI opcional a pantalla completa (crossterm)
+  update.rs    autoactualización desde GitHub Releases (--update)
+  doctor.rs    diagnóstico de la instalación (--doctor)
   prompt.rs    prompt de sistema + reglas del proyecto (AGENTS.md)
   ui.rs        salida de terminal (colores opcionales)
   types.rs     tipos compartidos (Message, Part, ToolSpec)
@@ -216,11 +273,13 @@ bloque de entorno, reglas de uso de herramientas, seguridad y estilo de respuest
 
 El modelo decide qué herramientas usar, igual que en opencode o Claude Code. Ten en cuenta:
 
-- **`bash` se ejecuta sin pedir confirmación.** Si usas un modelo en el que no confías
-  totalmente, revísale el comportamiento. El comando tiene timeout y su salida se trunca,
-  pero no hay lista negra de comandos.
+- **Por defecto `bash` se ejecuta sin pedir confirmación.** Con `--confirm` (o
+  `OCL_CONFIRM=1`) se pide permiso antes de cada comando. Si usas un modelo en el que no
+  confías totalmente, revísale el comportamiento. El comando tiene timeout y su salida se
+  trunca, pero no hay lista negra de comandos.
 - **`read`, `write`, `edit`, `glob` y `grep` aceptan rutas absolutas y `..`**, así que pueden
   salir del directorio de trabajo (útil para monorepos, pero es superficie de escritura).
+  Con `--jail` (o `OCL_JAIL=1`) las rutas quedan confinadas al directorio de trabajo.
   Arranca `ocl` dentro del proyecto y usa un modelo decente.
 - **Las claves de API viven solo en `~/.opencode-lite/config.json`** (o en variables de
   entorno). Ese archivo está en tu carpeta personal y en `.gitignore`: nunca lo subas.
@@ -230,7 +289,9 @@ El modelo decide qué herramientas usar, igual que en opencode o Claude Code. Te
 ## Límites conocidos
 
 - No hay plugins, LSP ni servidor de compartición (son justamente lo que pedía servidor).
-- No hay TUI a pantalla completa: es a propósito (texto plano = menos RAM, cero requisitos
-  de terminal).
+- La interfaz por defecto es texto plano a propósito (menos RAM, cero requisitos de
+  terminal). La TUI a pantalla completa existe, pero es **opcional** y ligera: `--tui` o
+  `OCL_TUI=1`, solo si la salida es una terminal real, y si falla cae al modo texto.
 - `grep` busca texto literal, no expresiones regulares.
-- `-c` retoma la última sesión *global*, no una por directorio.
+- `-c` retoma la última sesión *global* (la más reciente de
+  `~/.opencode-lite/sessions/`), no una por directorio.
